@@ -25,17 +25,52 @@ controllers  <->  traci  <->  sumo / sumo-gui
 `sumolib` parses the network file into Python objects; `traci` is the live
 control API. `sumoctrl` sits on top and orchestrates both.
 
+### Control architecture (ADR-0001, 2026-12)
+
+New control code follows `docs/adr/0001-controller-architecture.md`:
+a pure core that never imports traci, plus adapters.
+
+```
+NetworkSpec (frozen value objects)  <- intersections/link_index_map.load_network_spec(net.xml)
+SimulationPort  -> StepSnapshot     <- TraciAdapter | FakeSimulation | Recording/ReplayAdapter
+SimulationEngine: observe -> decide (TrafficController strategy) -> actuate (SignalScheduler)
+HookBus: on_start/on_observe/on_decide/on_actuate/on_end -> MetricsRecorder, DecisionLog, ...
+control.registry: @register_controller("name") -> experiments/runner.py YAML sweeps
+create.ScenarioBuilder: netgenerate + randomTrips -> new scenario dirs
+```
+
+Prefer this path for new algorithms: write a class with
+`decide(ctx: DecisionContext) -> stage_index`, decorate it with
+`@register_controller("my_policy")`, test it against `FakeSimulation`,
+then add it to an experiment config.
+
 ## Repository layout
 
 ```
 sumoctrl/
 ├── README.txt                    # Original short design notes (see header here first)
 ├── __init__.py                   # Empty; repo root doubles as the top-level package
-├── create/                       # Placeholder. Intended: scaffold new simulation
-│                                 # directories from scratch. Currently only __init__.py.
+├── control/                      # SUMO-free control core (ADR-0001)
+│   ├── strategies.py             # TrafficController protocol + DecisionContext;
+│   │                             #   fixed_time, longest_queue, max_pressure,
+│   │                             #   propagating_pressure
+│   ├── registry.py               # @register_controller / create_controller
+│   ├── signals.py                # SignalScheduler (min green, amber) + amber_transition
+│   ├── hooks.py                  # HookBus, MetricsRecorder, DecisionLog
+│   └── engine.py                 # SimulationEngine: observe -> decide -> actuate loop
+├── create/
+│   └── ScenarioBuilder           # Builder over netgenerate + randomTrips.py -> .sumocfg
+├── docs/adr/                     # Architecture decision records
+├── experiments/
+│   ├── runner.py                 # python -m experiments.runner <config.yaml>
+│   └── configs/                  # smoke.yaml (fake backend), sumo_compare.yaml (live)
 ├── interface/
-│   └── getdata.py                # TraCI subscription wrappers:
-│                                 #   SumoSubscription, LaneSubscription, VehSubscription
+│   ├── getdata.py                # TraCI subscription wrappers:
+│   │                             #   SumoSubscription, LaneSubscription, VehSubscription
+│   ├── ports.py                  # SimulationPort protocol + frozen StepSnapshot
+│   ├── traci_adapter.py          # TraciAdapter (live SUMO, one shared LaneSubscription)
+│   └── fake.py                   # FakeSimulation (seeded point-queue network),
+│                                 #   RecordingAdapter, ReplayAdapter
 ├── intersections/                # Core of the project (most working code lives here)
 │   ├── controlled_intersection_container.py
 │   │   └── BasicIntersectionContainer — owns a shared LaneSubscription
@@ -48,6 +83,10 @@ sumoctrl/
 │   │   └── IntersectionTopology — reads a .net.xml (with programs +
 │   │     connections) and builds lane/edge/link-index lookup dicts for
 │   │     every node in the network (TLS and non-TLS).
+│   ├── link_index_map.py
+│   │   └── Link / LinkIndexMap / IntersectionSpec / NetworkSpec — frozen
+│   │     value objects; load_network_spec(net_file). Preferred over the
+│   │     parallel-dict topology classes for new code.
 │   ├── extract_tls_logic.py
 │   │   └── network_tls_logic — dict- and numpy-matrix representations
 │   │     of stages + compatible-phase matrices for TLS nodes only.
@@ -67,7 +106,10 @@ sumoctrl/
     ├── conftest.py               # pytest config: puts repo root + $SUMO_HOME/tools on sys.path.
     ├── test_units.py             # pytest unit tests: utils, plot, mocked interface.getdata,
     │                             # and the pure-python stages_to_compatible_phases_matrix.
-    ├── test_interface.py         # Runnable smoke script (not pytest-style).
+    ├── test_architecture.py      # control core, value objects, fake sim, record/replay (no SUMO)
+    ├── test_sumo_integration.py  # live SUMO: builder, TraciAdapter, runner (skips w/o SUMO)
+    ├── test_interface.py         # Runnable smoke script (not pytest-style; excluded
+    │                             # from collection via conftest.collect_ignore).
     └── test_scenario/            # Small self-contained SUMO scenario
                                   # (test.sumocfg + net + routes) used by test_interface.py
                                   # and the regression harness on the
@@ -124,12 +166,18 @@ and date — preserve that style when adding new files.
 Dependencies are declared in `pyproject.toml` (`requires-python = ">=3.10"`,
 with `numpy` and `matplotlib` as runtime deps and `pytest` as a dev
 optional-dependency). The library is not currently published; install
-from the repo root with `pip install -e .[dev]`. Also required:
+from the repo root with `pip install -e .[dev]` (packages are listed
+explicitly under `[tool.setuptools]`; add new top-level packages there).
+Also required:
 
 - A working SUMO install with `$SUMO_HOME` exported so `sumolib` and
   `traci` are importable from `$SUMO_HOME/tools` (these are NOT listed
   as deps — they ship with SUMO itself).
 - `sumo` / `sumo-gui` on `$PATH`
+
+SUMO can also come from PyPI, which is how the cloud sandbox gets it:
+`pip install eclipse-sumo` then
+`export SUMO_HOME=$(python -c "import sumo; print(sumo.SUMO_HOME)")`.
 
 Typical entry-point pattern (see `test/test_interface.py`):
 
@@ -169,7 +217,17 @@ a runnable SUMO smoke script (`test_interface.py`). Run the unit tests
 with:
 
 ```
-SUMO_HOME=/path/to/sumo pytest test/test_units.py
+SUMO_HOME=/path/to/sumo pytest            # everything (testpaths = test/)
+pytest test/test_architecture.py          # core only, no SUMO needed
+```
+
+Run controller comparisons with the experiment runner (writes
+`results/<name>/results.csv` + per-run time series and SUMO outputs;
+`results/` is gitignored):
+
+```
+python -m experiments.runner experiments/configs/smoke.yaml
+python -m experiments.runner experiments/configs/sumo_compare.yaml --metric mean_travel_time
 ```
 
 A pre-conversion regression harness (`test/test_regression_baseline.py`
@@ -192,6 +250,20 @@ Fixed during the 2026-04 Py3.10+ port:
 - ~~`traci.trafficlights` deprecated alias~~ — updated to
   `traci.trafficlight`.
 
+Fixed during the 2026-12 architecture work (ADR-0001):
+
+- ~~`interface/getdata.py` `self.subscription_function` typo~~ — fixed;
+  `activate_subscription` now works. Also fixed: a tuple of variable
+  ids was double-wrapped, and `getSubscriptionResults` (which needs an
+  object id in modern traci) is replaced by `getAllSubscriptionResults`.
+- ~~`BasicIntersectionContainer.create_intersection` referenced an
+  undefined name; `enable_lanes_subscription` put lists in a set~~ — fixed.
+  `controlled_intersections_step` still calls `.step()`, which
+  `IntersectionControllerInterface` does not define; prefer
+  `control.engine.SimulationEngine` for new work.
+- ~~`pip install -e .` failed (flat layout, multiple top-level packages)~~
+  — packages are now listed in `pyproject.toml`.
+
 Still outstanding (handle when the relevant code is next touched):
 
 - `intersections/propogating_pressure_intersection_simulation.py` — the
@@ -213,18 +285,11 @@ Still outstanding (handle when the relevant code is next touched):
   therefore raises `TypeError` at construction time. The
   regression harness asserts this failure mode so fixes can be made
   intentionally and consistently.
-- `interface/getdata.py` —
-  `SumoSubscription.activate_subscription` and
-  `LaneSubscription.activate_subscription` reference
-  `self.subscription_function` (no underscore) instead of the actual
-  attribute `self._subscription_function`. They raise `AttributeError`
-  at call time. Left as-is pending confirmation because the intended
-  API for `activate_subscription` is unclear.
 - Filename typo: `propogating_pressure_intersection_simulation.py`
   (should be "propagating"). Keep the existing spelling unless the user
   asks for a rename; other files/commits reference it.
-- `create/__init__.py`, `routes/__init__.py`, and `intersections/__init__.py`
-  remain empty placeholders.
+- `routes/__init__.py` and `intersections/__init__.py` remain empty
+  placeholders.
 
 ## Git workflow
 
@@ -251,6 +316,9 @@ Still outstanding (handle when the relevant code is next touched):
   import net`, and do not hard-code `SUMO_HOME`.
 - Prefer extending the subscription classes in `interface/getdata.py`
   over adding ad-hoc `traci.*.getXxx` loops inside controllers.
+- Controllers in `control/` must stay traci-free: anything they need
+  from the simulator goes through `SimulationPort` / `StepSnapshot`
+  (extend both, plus `TraciAdapter` and `FakeSimulation`, together).
 - Before making non-trivial changes to `extract_intersection_topology.py`,
   rerun the baseline regression test
   (`pytest test/test_regression_baseline.py`) from the

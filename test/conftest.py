@@ -28,3 +28,7 @@ if _sumo_home:
     _tools = os.path.join(_sumo_home, "tools")
     if _tools not in sys.path:
         sys.path.insert(0, _tools)
+
+# test_interface.py is a runnable SUMO smoke script, not a pytest module;
+# importing it without SUMO_HOME calls sys.exit during collection.
+collect_ignore = ["test_interface.py"]

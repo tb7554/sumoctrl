@@ -2,7 +2,7 @@
 """
 @file   intersections/controlled_intersection_container.py
 @author  Tim Barker
-@date    15/04/2026
+@date    14/12/2026
 
 """
 
@@ -18,8 +18,12 @@ class BasicIntersectionContainer():
         self._id2intersection = {}
         self._lane_subscriptions = getdata.LaneSubscription()
 
-    def create_intersection(self):
-        intersection(self._lane_subscriptions)
+    def create_intersection(self, id, intersection_factory, *args, **kwargs):
+        """Construct an intersection with ``intersection_factory(*args, **kwargs)``
+        and register it under ``id``. Returns the new intersection."""
+        intersection_object = intersection_factory(*args, **kwargs)
+        self.add_intersection(id, intersection_object)
+        return intersection_object
 
     def add_intersection(self, id, intersection_object):
         self._ids.append(id)
@@ -35,16 +39,13 @@ class BasicIntersectionContainer():
 
     def enable_lanes_subscription(self):
 
-        all_lanes = []
+        all_lanes = {}  # dict as an ordered set
 
         for intersection in self._id2intersection.values():
-            all_lanes.append(intersection._incoming_lanes)
-            all_lanes.append(intersection._outgoing_lanes)
+            all_lanes.update(dict.fromkeys(intersection._incoming_lanes))
+            all_lanes.update(dict.fromkeys(intersection._outgoing_lanes))
 
-        all_lanes = set(all_lanes)
-
-        for lane in all_lanes:
-            self._lane_subscriptions.activate_subscription(lane)
+        self._lane_subscriptions.activate_subscription(list(all_lanes))
 
 
 if __name__ =='__main__':

@@ -2,7 +2,7 @@
 """
 @file   interface/getdata.py
 @author  Tim Barker
-@date    15/04/2026
+@date    14/12/2026
 
 TraCI subscription wrappers. The container pattern in
 intersections.controlled_intersection_container.BasicIntersectionContainer
@@ -18,6 +18,13 @@ import traci
 import traci.constants as tc
 
 
+def _as_var_id_tuple(variable_ids: int | Iterable[int]) -> tuple[int, ...]:
+    """Normalise a single TraCI variable id or any iterable of them."""
+    if isinstance(variable_ids, int):
+        return (variable_ids,)
+    return tuple(variable_ids)
+
+
 class SumoSubscription:
 
     def __init__(self, subscription_type: str) -> None:
@@ -28,17 +35,14 @@ class SumoSubscription:
         calling retrieve_subscription_results."""
         self.subscription_type: str = subscription_type
         self._subscription_function = getattr(traci, subscription_type).subscribe
-        self._getsubscription_function = getattr(traci, subscription_type).getSubscriptionResults
+        self._getsubscription_function = getattr(traci, subscription_type).getAllSubscriptionResults
         self._subscription_results: dict[str, Any] | None = None
 
     def activate_subscription(self, subscribe_to: str, variable_ids: int | Iterable[int]) -> None:
 
-        if not isinstance(variable_ids, list):
-            var_ids_as_tuple: tuple[int, ...] = (variable_ids,)  # type: ignore[assignment]
-        else:
-            var_ids_as_tuple = tuple(variable_ids)
+        var_ids_as_tuple = _as_var_id_tuple(variable_ids)
 
-        self.subscription_function(subscribe_to, varIDs=var_ids_as_tuple)
+        self._subscription_function(subscribe_to, varIDs=var_ids_as_tuple)
 
     def update_subscription_with_sumo(self) -> None:
         self._subscription_results = self._getsubscription_function()
@@ -58,15 +62,13 @@ class LaneSubscription(SumoSubscription):
         variable_ids: int | Iterable[int] = (tc.LAST_STEP_VEHICLE_ID_LIST,),
     ) -> None:
 
-        if not isinstance(variable_ids, list):
-            var_ids_as_tuple: tuple[int, ...] = (variable_ids,)  # type: ignore[assignment]
-        else:
-            var_ids_as_tuple = tuple(variable_ids)
+        var_ids_as_tuple = _as_var_id_tuple(variable_ids)
 
-        if subscribe_to == 'all':
-            [self.subscription_function(lane, varIDs=var_ids_as_tuple) for lane in traci.lane.getIDList()]
-        else:
-            [self.subscription_function(lane, varIDs=var_ids_as_tuple) for lane in subscribe_to]
+        lanes = traci.lane.getIDList() if subscribe_to == 'all' else subscribe_to
+        if isinstance(lanes, str):
+            lanes = [lanes]
+        for lane in lanes:
+            self._subscription_function(lane, varIDs=var_ids_as_tuple)
 
 
 class VehSubscription(SumoSubscription):

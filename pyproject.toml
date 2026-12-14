@@ -12,8 +12,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pyyaml"]
+experiments = ["pyyaml"]
 
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+# Flat layout with several top-level packages: list them explicitly
+# (auto-discovery refuses multiple top-level packages).
+packages = ["control", "create", "experiments", "interface", "intersections", "plot",
+            "routes", "runsim", "utils"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]

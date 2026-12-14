@@ -124,11 +124,11 @@ def _import_getdata_with_stub_traci():
     fake_traci = types.ModuleType("traci")
     fake_traci.lane = mock.MagicMock()
     fake_traci.lane.subscribe = mock.MagicMock()
-    fake_traci.lane.getSubscriptionResults = mock.MagicMock(return_value={"lane_x": {}})
+    fake_traci.lane.getAllSubscriptionResults = mock.MagicMock(return_value={"lane_x": {}})
     fake_traci.lane.getIDList = mock.MagicMock(return_value=["lane_a", "lane_b"])
     fake_traci.vehicle = mock.MagicMock()
     fake_traci.vehicle.subscribe = mock.MagicMock()
-    fake_traci.vehicle.getSubscriptionResults = mock.MagicMock(return_value={})
+    fake_traci.vehicle.getAllSubscriptionResults = mock.MagicMock(return_value={})
 
     fake_constants = types.ModuleType("traci.constants")
     fake_constants.LAST_STEP_VEHICLE_ID_LIST = 0x12
@@ -152,17 +152,29 @@ def test_sumo_subscription_init_wires_functions():
     sub = getdata.SumoSubscription("lane")
     assert sub.subscription_type == "lane"
     assert sub._subscription_function is fake_traci.lane.subscribe
-    assert sub._getsubscription_function is fake_traci.lane.getSubscriptionResults
+    assert sub._getsubscription_function is fake_traci.lane.getAllSubscriptionResults
     assert sub._subscription_results is None
 
 
 def test_sumo_subscription_update_and_retrieve():
     getdata, fake_traci = _import_getdata_with_stub_traci()
     sub = getdata.SumoSubscription("lane")
-    fake_traci.lane.getSubscriptionResults.return_value = {"lane_x": {0x12: ["v1"]}}
+    fake_traci.lane.getAllSubscriptionResults.return_value = {"lane_x": {0x12: ["v1"]}}
     sub.update_subscription_with_sumo()
     assert sub.retrieve_subscription_results() == {"lane_x": {0x12: ["v1"]}}
-    fake_traci.lane.getSubscriptionResults.assert_called_once()
+    fake_traci.lane.getAllSubscriptionResults.assert_called_once()
+
+
+def test_lane_subscription_activate_normalises_var_ids():
+    getdata, fake_traci = _import_getdata_with_stub_traci()
+    lane_sub = getdata.LaneSubscription()
+    lane_sub.activate_subscription()  # 'all' lanes, default var tuple
+    calls = fake_traci.lane.subscribe.call_args_list
+    assert [c.args[0] for c in calls] == ["lane_a", "lane_b"]
+    assert all(c.kwargs["varIDs"] == (0x12,) for c in calls)
+    fake_traci.lane.subscribe.reset_mock()
+    lane_sub.activate_subscription(["lane_z"], 0x10)
+    fake_traci.lane.subscribe.assert_called_once_with("lane_z", varIDs=(0x10,))
 
 
 def test_lane_and_veh_subscription_inherit():

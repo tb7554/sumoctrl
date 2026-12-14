@@ -1,0 +1,25 @@
+# Fast, SUMO-binary-free sweep over the bundled 10x10 lattice.
+name: smoke
+max_steps: 1800
+green_time: 10
+amber_time: 3
+seeds: [1, 2, 3]
+scenarios:
+  - name: lattice_light
+    backend: fake
+    net: ../../test/test_scenario/test.net.xml
+    demand: 0.05
+    duration: 1800
+  - name: lattice_heavy
+    backend: fake
+    net: ../../test/test_scenario/test.net.xml
+    demand: 0.12
+    duration: 1800
+controllers:
+  - fixed_time
+  - longest_queue
+  - max_pressure
+  - propagating_pressure
+  - name: propagating_pressure
+    label: pp_decay_0.8
+    params: {decay: 0.8, depth: 3}

@@ -1,0 +1,19 @@
+# Live SUMO: bundled lattice scenario plus a generated 4x4 grid.
+name: sumo_compare
+green_time: 10
+amber_time: 3
+seeds: [1]
+scenarios:
+  - name: lattice
+    backend: sumo
+    sumocfg: ../../test/test_scenario/test.sumocfg
+    sumo_args: ["--step-length", "1"]
+  - name: grid4
+    backend: sumo
+    build:
+      grid: {nx: 4, length: 150}
+      random_trips: {period: 1.0, end: 900, seed: 11}
+controllers:
+  - fixed_time
+  - max_pressure
+  - propagating_pressure
